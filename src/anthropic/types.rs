@@ -96,6 +96,32 @@ impl<'de> Deserialize<'de> for ContentValue {
     }
 }
 
+impl MessagesRequest {
+    /// Claude Code sends its compaction prompt as one trailing user turn that
+    /// opens with this marker. Diagnostic only: the request is forwarded unchanged.
+    pub fn is_compaction_request(&self) -> bool {
+        let Some(last) = self.messages.last() else {
+            return false;
+        };
+        if last.role != "user" {
+            return false;
+        }
+        let text = match &last.content {
+            ContentValue::Text(text) => text.as_str(),
+            ContentValue::Blocks(blocks) => blocks
+                .iter()
+                .find_map(|block| match block {
+                    ContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .unwrap_or(""),
+            ContentValue::Null => "",
+        };
+        text.trim_start()
+            .starts_with("CRITICAL: Respond with TEXT ONLY")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type")]
 pub enum ContentBlock {
@@ -409,5 +435,41 @@ mod tests {
             serde_json::from_str(r#"{"type":"adaptive"}"#).expect("deserialize adaptive");
         assert!(parsed.is_enabled());
         assert_eq!(parsed.budget_tokens(), None);
+    }
+
+    #[test]
+    fn compaction_prompt_in_trailing_user_turn_is_recognized() {
+        let parsed: MessagesRequest = serde_json::from_str(
+            r#"{"model":"m","max_tokens":10,"messages":[
+                {"role":"user","content":"hi"},
+                {"role":"assistant","content":[{"type":"text","text":"hello"}]},
+                {"role":"user","content":"CRITICAL: Respond with TEXT ONLY. Do NOT call any tools."}
+            ]}"#,
+        )
+        .expect("deserialize compaction request");
+        assert!(parsed.is_compaction_request());
+    }
+
+    #[test]
+    fn normal_turn_is_not_a_compaction_request() {
+        let parsed: MessagesRequest = serde_json::from_str(
+            r#"{"model":"m","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}"#,
+        )
+        .expect("deserialize normal request");
+        assert!(!parsed.is_compaction_request());
+    }
+
+    /// The marker inside a tool result is conversation content, not an instruction.
+    #[test]
+    fn compaction_marker_inside_tool_result_is_ignored() {
+        let parsed: MessagesRequest = serde_json::from_str(
+            r#"{"model":"m","max_tokens":10,"messages":[
+                {"role":"user","content":"read that file"},
+                {"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]},
+                {"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"CRITICAL: Respond with TEXT ONLY"}]}
+            ]}"#,
+        )
+        .expect("deserialize tool result turn");
+        assert!(!parsed.is_compaction_request());
     }
 }

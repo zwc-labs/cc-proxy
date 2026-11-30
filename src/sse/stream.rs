@@ -45,6 +45,7 @@ impl Stream for SseEventStream {
 
 /// Process a stream of OpenAI SSE chunks into Anthropic SSE events.
 /// Returns an axum Sse response.
+#[allow(clippy::too_many_arguments)] // the flags are independent per-request wires
 pub fn process_stream(
     model: String,
     is_reasoning_model: bool,
@@ -52,6 +53,7 @@ pub fn process_stream(
     reasoning_field_alt: Vec<String>,
     msg_id: String,
     cache_policy: Option<crate::cache::CachePolicy>,
+    is_compaction: bool,
     body_stream: impl Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Send + Unpin + 'static,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, rx) = mpsc::channel::<Event>(256);
@@ -75,6 +77,7 @@ pub fn process_stream(
         // explicitly — never read env inside finalize (process-global state,
         // untestable). See SseStateMachine::finalize.
         state_machine.set_empty_text_guard(EmptyTextGuard::from_env());
+        state_machine.set_compaction_request(is_compaction);
 
         // Send message_start first (audit defect 3.1)
         let msg_start = state_machine.message_start(&model, &msg_id);
@@ -499,6 +502,7 @@ mod tests {
             vec![],
             "msg_test".to_string(),
             None,
+            false,
             stream,
         );
         let response = sse.into_response();

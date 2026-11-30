@@ -215,6 +215,7 @@ async fn handle_messages(
         let is_reasoning_model = requires_reasoning_content(upstream_model, &config);
         let (reasoning_field, reasoning_field_alt) = get_reasoning_fields(upstream_model, &config);
         let cache_policy = cache_policy_for(&config, upstream_model);
+        let is_compaction = req.is_compaction_request();
         let sse_response = process_stream(
             model,
             is_reasoning_model,
@@ -222,6 +223,7 @@ async fn handle_messages(
             reasoning_field_alt,
             msg_id,
             cache_policy,
+            is_compaction,
             byte_stream,
         );
         sse_response.into_response()

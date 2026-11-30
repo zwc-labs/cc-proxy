@@ -146,6 +146,9 @@ pub struct SseStateMachine {
     /// Empty-text guard mode for this stream (read once from env at
     /// process_stream top; tests may set explicitly).
     empty_text_guard: EmptyTextGuard,
+    /// True when this stream answers a compaction (summarization) request.
+    /// Logging only: the reply is forwarded exactly as on any other request.
+    compaction_request: bool,
     /// Primary field name for reasoning content (from ProviderConfig.reasoning_field)
     reasoning_field: String,
     /// Alternative field names to try if primary is empty/missing
@@ -186,6 +189,7 @@ impl SseStateMachine {
             is_reasoning_model,
             emitted_text: false,
             empty_text_guard: EmptyTextGuard::Warn,
+            compaction_request: false,
             reasoning_field,
             reasoning_field_alt,
             current_text: String::new(),
@@ -205,6 +209,11 @@ impl SseStateMachine {
     /// for the many test construction sites).
     pub fn set_empty_text_guard(&mut self, guard: EmptyTextGuard) {
         self.empty_text_guard = guard;
+    }
+
+    /// Mark this stream as a compaction request (diagnostic only).
+    pub fn set_compaction_request(&mut self, is_compaction: bool) {
+        self.compaction_request = is_compaction;
     }
 
     /// Current empty-text guard mode (test helper).
@@ -416,6 +425,18 @@ impl SseStateMachine {
         output_tokens: Option<u32>,
         usage: Option<&crate::openai::types::Usage>,
     ) -> Vec<SseEvent> {
+        // Compaction replies are the only requests where a text-less answer is
+        // silent data loss for the caller, so record the shape of every one.
+        if self.compaction_request {
+            tracing::info!(
+                stop_reason = ?stop_reason,
+                text_chars = self.current_text.chars().count(),
+                thinking_chars = self.current_thinking.chars().count(),
+                tool_use_blocks = self.tool_indices.len(),
+                "compaction request finished"
+            );
+        }
+
         // Empty-text guard: if upstream reached a terminal state but emitted no
         // text and no tool_use blocks, the converted Anthropic response would be
         // a silent empty message_stop — which clients (Claude Code compaction)
